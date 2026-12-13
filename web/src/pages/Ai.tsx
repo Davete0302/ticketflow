@@ -1,0 +1,71 @@
+import { aiFailure } from '../diagnostics';
+import { ConfigurationFields } from '../ConfigurationFields';
+import { label } from '../format';
+import { DataSummary } from '../ui';
+import { createContext, useContext, useEffect, useState, useRef } from 'react';
+import type { ReactNode } from 'react';
+import { Link } from 'react-router-dom';
+import { api } from '../api';
+import { useAuth } from '../auth';
+import { ActionForm, AssistantAnswer, Disclosure, ErrorBox, Head, Loading, Panel, Submit, useAction, useLoad } from '../ui';
+export type AiRow = {id:string;operation:string;status:string;processing_state:string;created_at:string;started_at:string|null;expires_at:string;comprehensive:boolean;ticket_version:number|null;failure:string|null;stale:boolean;recommendation:{id:string;review_status:string;result:Record<string,unknown>|null}|null};
+const pending=(r:AiRow)=>['pending','processing'].includes(r.status)&&Date.parse(r.expires_at)>Date.now();
+const operationLabel=(op:string)=>({summary:'Ticket Summary',classify:'AI Insights',routing:'Recommended Assignment',reply:'Suggested Reply',ask:'Knowledge Base Answer'} as Record<string,string>)[op]||label(op);
+const Feed=createContext<{rows:AiRow[];error?:string;loading:boolean;refresh:()=>void}|null>(null);
+export function TicketAiProvider(props:{id:string;version:number;children:ReactNode}){const auth=useAuth();return auth.can('ai.use')?<EnabledTicketAiProvider {...props}/>:<>{props.children}</>;}
+function EnabledTicketAiProvider({id,version,children}:{id:string;version:number;children:ReactNode}){
+ const [revision,setRevision]=useState(0),load=useLoad<{requests:AiRow[]}>('tickets/'+id+'/ai/recommendations',revision);
+ const previousVersion=useRef(version);
+ useEffect(()=>{if(previousVersion.current!==version){previousVersion.current=version;setRevision(v=>v+1);}},[version]);
+ useEffect(()=>{if(!load.data?.requests.some(pending))return;const timer=setInterval(()=>setRevision(v=>v+1),5000);return()=>clearInterval(timer);},[load.data]);
+ return <Feed.Provider value={{rows:load.data?.requests||[],error:load.error,loading:load.loading,refresh:()=>setRevision(v=>v+1)}}>{children}</Feed.Provider>;
+}
+function Progress({row}:{row:AiRow}){
+ const [now,setNow]=useState(Date.now());useEffect(()=>{if(!pending(row))return;const t=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(t);},[row.status,row.expires_at]);
+ const state=!pending(row)&&['pending','processing'].includes(row.status)?'expired':row.processing_state||row.status;
+ return <div className={'ai-progress ai-'+state} role="status"><strong>{label(state)}</strong>{pending(row)&&<span>{Math.max(0,Math.floor((now-Date.parse(row.created_at))/1000))}s elapsed · You can keep working.</span>}{state==='queued'&&<small>Waiting for dispatch or an available processing slot.</small>}{state==='waiting_for_automation'&&<small>Waiting for the automation service to accept this request. If the wait persists, ask an administrator to check service health.</small>}{state==='expired'&&<small>This request expired. Regenerate it; completed work is never replayed automatically.</small>}</div>;
+}
+function Result({row:r,version,onDraft,refresh,catalog={},onApplied}:{row:AiRow;version?:number;onDraft?:(s:string)=>void;refresh:()=>void;catalog?:Record<string,string>;onApplied?:()=>void}){
+ const action=useAction(),[fields,setFields]=useState<string[]>([]),[confirm,setConfirm]=useState(false),rec=r.recommendation;
+ const assignment=fields.includes('assignment')||r.operation==='routing';
+ return <article className="ai-result"><header><h3>{r.comprehensive?'AI Insights':operationLabel(r.operation)}</h3><Progress row={r}/></header>{r.failure&&<p className="notice">{aiFailure(r.failure)}</p>}{r.stale&&<p className="notice">The ticket or its sources changed. Regenerate before applying a recommendation.</p>}{rec&&<><small>Review: {label(rec.review_status)}</small>{rec.result&&<>{r.operation==='ask'?<><p className="prose">{String(rec.result.answer||'No answer was returned.')}</p>{rec.result.insufficient_evidence===true&&<p className="notice">The available articles do not provide enough evidence. Try a more specific question or review the suggested articles.</p>}</>:<AssistantAnswer result={rec.result} labels={catalog}/ >}{(['references','suggested_articles'] as const).map(key=>Array.isArray(rec.result![key])&&<Disclosure key={key} title={key==='references'?'Sources & Evidence':'Relevant Articles'}><div className="ai-citations">{(rec.result![key] as {id:string;title:string;version:number}[]).map(ref=><Link key={ref.id} to={'/knowledge/'+ref.id}>{ref.title} · Revision {ref.version}</Link>)}</div></Disclosure>)}</>}{rec.review_status==='pending_review'&&!r.stale&&<><div className="ai-review-fields">{r.operation==='classify'&&(r.comprehensive?['priority','category_id','assignment']:['priority','category_id']).map(f=><label className="check" key={f}><input type="checkbox" checked={fields.includes(f)} disabled={!rec.result||rec.result[f==='assignment'?'routing_id':f]==null} onChange={e=>setFields(old=>e.target.checked?[...old,f]:old.filter(v=>v!==f))}/>Apply {f==='category_id'?'Category':label(f)}</label>)}</div>{assignment&&<label className="check"><input type="checkbox" checked={confirm} onChange={e=>setConfirm(e.target.checked)}/>I approve this assignment, including replacing any existing assignment.</label>}<div className="actions"><button type="button" className="primary" disabled={action.busy||(assignment&&!confirm)} onClick={()=>void action.run(async()=>{const result=await api<{draft:string|null}>('ai/recommendations/'+rec.id+'/accept','POST',{version,fields:r.operation==='routing'?['assignment']:fields,confirm_assignment:confirm});if(result.draft)onDraft?.(result.draft);if(fields.length||r.operation==='routing')onApplied?.();action.setMessage(result.draft?'Draft added to the composer. Review and send it yourself.':'Recommendation reviewed.');refresh();})}>{r.operation==='reply'?'Use Draft':fields.length?'Apply Selected':'Accept'}</button><button type="button" disabled={action.busy} onClick={()=>void action.run(async()=>{await api('ai/recommendations/'+rec.id+'/reject','POST',{fields:[]});refresh();})}>Reject</button></div></>}</>}{r.operation==='reply'&&rec?.review_status==='accepted'&&typeof rec.result?.draft==='string'&&onDraft&&<button type="button" onClick={()=>onDraft(rec.result!.draft as string)}>Use Draft</button>}<ErrorBox message={action.error}/>{action.message&&<p role="status">{action.message}</p>}</article>;
+}
+export function AiTicketPanel({id,version,staff,onDraft,catalog={},replyOnly=false,onApplied}:{id:string;version:number;staff:boolean;onDraft:(s:string)=>void;catalog?:Record<string,string>;replyOnly?:boolean;onApplied?:()=>void}){
+ const feed=useContext(Feed),auth=useAuth(),action=useAction(),[style,setStyle]=useState('professional'),[selected,setSelected]=useState(''),[related,setRelated]=useState<{id:string;reference:string;issue:string;resolution:string|null}[]>([]);
+ if(!feed||!auth.can('ai.use')||replyOnly&&!staff)return null;
+ const rows=feed.rows.filter(r=>replyOnly?r.operation==='reply':r.operation!=='reply'&&r.operation!=='ask'),r=rows.find(r=>r.id===selected)||rows[0],busy=rows.some(pending);
+ const generate=(op:string,comprehensive=false)=>void action.run(async()=>{const row=await api<AiRow>('tickets/'+id+'/ai/'+op,'POST',{style,comprehensive});setSelected(row.id);feed.refresh();});
+ return <section className={'assistant-workspace '+(replyOnly?'composer-assistant':'')} aria-label={replyOnly?'Suggested Reply':'AI Insights'}>
+ <div className="assistant-heading"><span aria-hidden="true">✧</span><div><h3>{replyOnly?'Suggested Reply':'AI Insights'}</h3><small>{replyOnly?'Generate a draft, edit it, and send it yourself.':'Summary and recommendations for review. Ticket fields stay unchanged until you approve.'}</small></div></div>
+ {replyOnly?<div className="draft-tools"><button type="button" disabled={action.busy||busy} onClick={()=>generate('suggest-reply')}>{r?'Regenerate Draft':'Generate Draft'}</button><details><summary>Reply Style</summary><select aria-label="Reply Style" value={style} onChange={e=>setStyle(e.target.value)}>{['professional','troubleshooting','information_request','resolution','follow_up'].map(s=><option key={s} value={s}>{label(s)}</option>)}</select></details></div>:<><div className="insights-tools">{staff&&<button type="button" disabled={action.busy||busy} onClick={()=>generate('classify',true)}>{r?'Regenerate Insights':'Analyze Ticket'}</button>}<button type="button" disabled={action.busy||busy} onClick={()=>generate('summarize')}>Summarize Ticket</button></div><details className="related-tickets"><summary>Related Tickets</summary><button type="button" disabled={action.busy} onClick={()=>void action.run(async()=>setRelated((await api<{tickets:typeof related}>('tickets/'+id+'/ai/similar-tickets','POST',{})).tickets))}>Find Related Tickets</button>{related.map(t=><p key={t.id}><Link to={'/tickets/'+t.id}>{t.reference} · {t.issue}</Link>{t.resolution&&<small>{t.resolution}</small>}</p>)}</details></>}
+ <ErrorBox message={action.error||feed.error}/>{feed.loading&&<Loading/>}{rows.length>1&&<details className="ai-history"><summary>Previous Results</summary><label><span className="sr-only">Select Result</span><select value={r?.id||''} onChange={e=>setSelected(e.target.value)}>{rows.map(row=><option key={row.id} value={row.id}>{row.comprehensive?'AI Insights':operationLabel(row.operation)} · {label(row.processing_state||row.status)}</option>)}</select></label></details>}{r&&<Result key={r.id} row={r} version={version} onDraft={onDraft} refresh={feed.refresh} catalog={catalog} onApplied={onApplied}/>}
+ {!replyOnly&&<Link to="/ai-assistant">Ask the Knowledge Base →</Link>}
+ </section>;
+}
+function QuestionAnswer({id,retry}:{id:string;retry:()=>void}){
+ const [revision,setRevision]=useState(0),load=useLoad<AiRow>('ai/requests/'+id,revision);
+ useEffect(()=>{if(!load.data||!pending(load.data))return;const t=setInterval(()=>setRevision(v=>v+1),5000);return()=>clearInterval(t);},[load.data]);
+ return <div className="assistant-bubble"><ErrorBox message={load.error}/>{load.loading&&<Loading/>}{load.data&&<Result row={load.data} refresh={()=>setRevision(v=>v+1)}/ >}{(load.error||load.data&&['failed','expired','cancelled'].includes(load.data.processing_state||load.data.status))&&<button type="button" onClick={retry}>Retry Question</button>}</div>;
+}
+export function AiKnowledge(){
+ const [question,setQuestion]=useState(''),[turns,setTurns]=useState<{id:string;q:string}[]>([]),action=useAction();
+ const ask=(q:string)=>void action.run(async()=>{const row=await api<AiRow>('ai/knowledge-base/ask','POST',{question:q});setTurns(old=>old.some(t=>t.id===row.id)?old:[...old,{id:row.id,q}]);setQuestion('');});
+ return <><Head title="Knowledge Base Assistant" description="Ask a support question and get an answer grounded in articles you can access."><button type="button" disabled={action.busy} onClick={()=>setTurns([])}>New Conversation</button></Head><p className="assistant-memory-note">Questions are answered independently. This session history is for your reference.</p><div className="assistant-conversation">{!turns.length&&<div className="assistant-welcome"><span aria-hidden="true">✧</span><h2>How can I help?</h2><p>Describe what you are trying to do or the problem you are seeing.</p></div>}{turns.map(t=><section className="assistant-turn" key={t.id}><p className="question-bubble">{t.q}</p><QuestionAnswer id={t.id} retry={()=>ask(t.q)}/></section>)}</div><Panel title="Your Question"><ActionForm action={()=>ask(question)}><label>Question<textarea required minLength={3} maxLength={1000} rows={3} value={question} onChange={e=>setQuestion(e.target.value)} placeholder="For example, how do I reconnect a receipt printer?"/></label><ErrorBox message={action.error}/><Submit busy={action.busy}>Ask Assistant</Submit></ActionForm></Panel></>;
+}
+export function AiSettings() {
+    const auth = useAuth();
+    if (auth.session?.user.role_code !== 'administrator' || !auth.can('settings.manage'))
+        return <ErrorBox message="Administrator settings permission required."/>;
+    return <AiConfiguration />;
+}
+function AiConfiguration() {
+    const [revision, setRevision] = useState(0), load = useLoad<{
+        settings: Record<string, unknown>;
+        endpoints: Record<string, string>;
+    }>('ai/settings', revision), [settings, setSettings] = useState<Record<string, unknown>>({}), [dirty, setDirty] = useState(false), [health, setHealth] = useState<unknown>(null), usage = useLoad<unknown>('ai/usage', revision), executions = useLoad<unknown>('ai/executions', revision), action = useAction();
+    useEffect(() => {
+        if (load.data && !dirty)
+            setSettings(load.data.settings);
+    }, [load.data, dirty]);
+    return <><Head title="AI Administration" description="Disabled by default; separate from Telegram automation. No automatic paid fallback."/><ErrorBox message={load.error}/>{load.data && <Panel title="Provider And Feature Settings"><h3>Approved Endpoints</h3><DataSummary data={load.data.endpoints}/><ActionForm action={() => void action.run(async () => { await api('ai/settings', 'PATCH', settings); setDirty(false); setRevision(v => v + 1); })}><ConfigurationFields value={settings} onChange={v=>{setSettings(v);setDirty(true);}}/><p>Set enabled only after importing/activating AI workflows. Cloud additionally requires cloud_enabled, cloud_consent, credential configuration, positive prices and budget. Estimates are not billing guarantees. Endpoint allowlists are deployment environment settings; credentials never belong here.</p><ErrorBox message={action.error}/><Submit busy={action.busy}>Save AI Settings</Submit></ActionForm><button type="button" disabled={action.busy} onClick={() => void action.run(async () => setHealth(await api('ai/health')))}>Check local provider health (no inference)</button><DataSummary data={health}/></Panel>}<Disclosure title="Usage — last 30 days"><DataSummary data={usage.data}/><ErrorBox message={usage.error}/></Disclosure><Disclosure title="Recent Executions"><DataSummary data={executions.data}/><ErrorBox message={executions.error}/></Disclosure></>;
+}

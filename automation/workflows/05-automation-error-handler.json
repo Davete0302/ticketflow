@@ -1,0 +1,115 @@
+{
+  "id": "TFAutoErrors90001",
+  "name": "TicketFlow — Sanitized failure handler",
+  "active": false,
+  "nodes": [
+    {
+      "id": "Errors",
+      "name": "Errors",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "Sanitize",
+      "name": "Sanitize",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const e=$json.execution||{};const message=e.error?.message||'';const code=Number(e.error?.httpCode||e.error?.statusCode||0);const status=message.includes('authentication_failure')||code===401?'authentication_failure':message.includes('invalid_event')?'invalid_event':code===409?'duplicate_event':code===403||code===422?'business_rule_rejection':code===429||code>=500?'temporary_network_failure':'external_service_failure';return {json:{workflow:'error',source_workflow:String($json.workflow?.id||'unknown').replace(/[^a-zA-Z0-9_-]/g,'').slice(0,80),execution_id:String(e.id||'trigger').replace(/[^a-zA-Z0-9_-]/g,'').slice(0,80),status}};"
+      }
+    },
+    {
+      "id": "Signlog",
+      "name": "Sign log",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const crypto=require('crypto'); const path='/api/v1/automation/integration/log'; const body=JSON.stringify($json); const timestamp=String(Math.floor(Date.now()/1000)); const nonce=crypto.randomUUID(); const key=$env.TICKETFLOW_SECRET; if(!key||key.length<32)throw new Error('authentication_failure');const signature=crypto.createHmac('sha256',key).update('POST\\n'.replace('\\n','\\n')+path+'\\n'+timestamp+'\\n'+nonce+'\\n'+crypto.createHash('sha256').update(body).digest('hex')).digest('hex');return {json:{url:$env.TICKETFLOW_API+path,body,headers:{'X-TF-Key':$env.TICKETFLOW_KEY_ID,'X-TF-Time':timestamp,'X-TF-Nonce':nonce,'X-TF-Signature':signature}}};"
+      }
+    },
+    {
+      "id": "Recordfailure",
+      "name": "Record failure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$json.url}}",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "={{JSON.stringify($json.headers)}}",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{$json.body}}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "retryOnFail": false
+    }
+  ],
+  "connections": {
+    "Errors": {
+      "main": [
+        [
+          {
+            "node": "Sanitize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sanitize": {
+      "main": [
+        [
+          {
+            "node": "Sign log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign log": {
+      "main": [
+        [
+          {
+            "node": "Record failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Manila",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false
+  },
+  "pinData": {},
+  "tags": []
+}

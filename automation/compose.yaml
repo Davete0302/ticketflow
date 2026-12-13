@@ -1,0 +1,54 @@
+name: ticketflow-automation
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:2.50.8
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:${N8N_PORT:-5689}:5678'
+    environment:
+      TZ: Asia/Manila
+      GENERIC_TIMEZONE: Asia/Manila
+      N8N_HOST: localhost
+      N8N_PORT: 5678
+      N8N_PROTOCOL: http
+      WEBHOOK_URL: http://localhost:${N8N_PORT:-5689}/
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?Run setup.ps1}
+      N8N_RUNNERS_MODE: external
+      N8N_RUNNERS_BROKER_LISTEN_ADDRESS: 0.0.0.0
+      N8N_RUNNERS_AUTH_TOKEN: ${N8N_RUNNERS_AUTH_TOKEN:?Run setup.ps1}
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: 'false'
+      TICKETFLOW_KEY_ID: ${TICKETFLOW_KEY_ID:-ticketflow-v1}
+      TICKETFLOW_SECRET: ${TICKETFLOW_SECRET:?Run setup.ps1}
+      TICKETFLOW_PREVIOUS_KEY_ID: ${TICKETFLOW_PREVIOUS_KEY_ID:-}
+      TICKETFLOW_PREVIOUS_SECRET: ${TICKETFLOW_PREVIOUS_SECRET:-}
+      TICKETFLOW_API: ${TICKETFLOW_API:-http://host.docker.internal:8001}
+      TICKETFLOW_CLOUD_API_KEY: ${TICKETFLOW_CLOUD_API_KEY:-}
+      N8N_DIAGNOSTICS_ENABLED: 'false'
+      N8N_PERSONALIZATION_ENABLED: 'false'
+      N8N_COMMUNITY_PACKAGES_ENABLED: 'false'
+      EXECUTIONS_DATA_SAVE_ON_ERROR: none
+      EXECUTIONS_DATA_SAVE_ON_SUCCESS: none
+      EXECUTIONS_DATA_SAVE_MANUAL_EXECUTIONS: 'false'
+      EXECUTIONS_DATA_PRUNE: 'true'
+      EXECUTIONS_DATA_MAX_AGE: 168
+      N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: 'true'
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./workflows:/imports:ro
+  runners:
+    image: n8nio/runners:2.50.8
+    restart: unless-stopped
+    environment:
+      N8N_RUNNERS_TASK_BROKER_URI: http://n8n:5679
+      N8N_RUNNERS_AUTH_TOKEN: ${N8N_RUNNERS_AUTH_TOKEN:?Run setup.ps1}
+      TICKETFLOW_KEY_ID: ${TICKETFLOW_KEY_ID:-ticketflow-v1}
+      TICKETFLOW_SECRET: ${TICKETFLOW_SECRET:?Run setup.ps1}
+      TICKETFLOW_PREVIOUS_KEY_ID: ${TICKETFLOW_PREVIOUS_KEY_ID:-}
+      TICKETFLOW_PREVIOUS_SECRET: ${TICKETFLOW_PREVIOUS_SECRET:-}
+      TICKETFLOW_API: ${TICKETFLOW_API:-http://host.docker.internal:8001}
+    volumes:
+      - ./task-runners.json:/etc/n8n-task-runners.json:ro
+    depends_on:
+      - n8n
+volumes:
+  n8n_data:

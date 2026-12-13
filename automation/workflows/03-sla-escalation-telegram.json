@@ -1,0 +1,513 @@
+{
+  "id": "TFAutoSlaAlert93",
+  "name": "TicketFlow — SLA Telegram alerts",
+  "active": false,
+  "nodes": [
+    {
+      "id": "Webhook",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ticketflow-sla",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "ticketflow-sla"
+    },
+    {
+      "id": "Validate",
+      "name": "Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const crypto=require('crypto');const event=$json.body;const h=$json.headers;const ts=h['x-tf-time'];const nonce=h['x-tf-nonce'];const id=h['x-tf-key'];const key=id===$env.TICKETFLOW_KEY_ID?$env.TICKETFLOW_SECRET:(id===$env.TICKETFLOW_PREVIOUS_KEY_ID?$env.TICKETFLOW_PREVIOUS_SECRET:'');if(!key||key.length<32||!/^\\d+$/.test(ts)||Math.abs(Date.now()/1000-Number(ts))>300||!/^[a-zA-Z0-9-]{16,64}$/.test(nonce||''))throw new Error('authentication_failure');const body=JSON.stringify(event);const expected=crypto.createHmac('sha256',key).update('POST\\n/webhook/ticketflow-sla\\n'+ts+'\\n'+nonce+'\\n'+crypto.createHash('sha256').update(body).digest('hex')).digest('hex');const received=h['x-tf-signature'];if(!/^[a-f0-9]{64}$/.test(received||'')||!crypto.timingSafeEqual(Buffer.from(expected),Buffer.from(received)))throw new Error('authentication_failure');if(event.workflow!=='sla'||typeof event.event_id!=='string'||!Array.isArray([\"sla.approaching\",\"sla.breached\",\"sla.escalated\"])||![\"sla.approaching\",\"sla.breached\",\"sla.escalated\"].includes(event.event_type))throw new Error('invalid_event');return {json:{event_id:event.event_id,workflow:event.workflow,webhook_nonce:nonce,webhook_key:id,webhook_timestamp:ts}};"
+      }
+    },
+    {
+      "id": "Signprepare",
+      "name": "Sign prepare",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const crypto=require('crypto'); const path='/api/v1/automation/integration/prepare'; const body=JSON.stringify({event_id:$json.event_id,workflow:$json.workflow,webhook_nonce:$json.webhook_nonce,webhook_key:$json.webhook_key,webhook_timestamp:$json.webhook_timestamp}); const timestamp=String(Math.floor(Date.now()/1000)); const nonce=crypto.randomUUID(); const key=$env.TICKETFLOW_SECRET; if(!key||key.length<32)throw new Error('authentication_failure');const signature=crypto.createHmac('sha256',key).update('POST\\n'.replace('\\n','\\n')+path+'\\n'+timestamp+'\\n'+nonce+'\\n'+crypto.createHash('sha256').update(body).digest('hex')).digest('hex');return {json:{url:$env.TICKETFLOW_API+path,body,headers:{'X-TF-Key':$env.TICKETFLOW_KEY_ID,'X-TF-Time':timestamp,'X-TF-Nonce':nonce,'X-TF-Signature':signature}}};"
+      }
+    },
+    {
+      "id": "Prepare",
+      "name": "Prepare",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$json.url}}",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "={{JSON.stringify($json.headers)}}",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{$json.body}}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "retryOnFail": false
+    },
+    {
+      "id": "Jobs",
+      "name": "Jobs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const jobs=$input.first().json.jobs;return jobs.length?jobs.map(j=>({json:j})):[{json:{skip:true}}];"
+      }
+    },
+    {
+      "id": "Signclaim",
+      "name": "Sign claim",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const crypto=require('crypto'); const path='/api/v1/automation/integration/claim'; const body=JSON.stringify($json); const timestamp=String(Math.floor(Date.now()/1000)); const nonce=crypto.randomUUID(); const key=$env.TICKETFLOW_SECRET; if(!key||key.length<32)throw new Error('authentication_failure');const signature=crypto.createHmac('sha256',key).update('POST\\n'.replace('\\n','\\n')+path+'\\n'+timestamp+'\\n'+nonce+'\\n'+crypto.createHash('sha256').update(body).digest('hex')).digest('hex');return {json:{url:$env.TICKETFLOW_API+path,body,headers:{'X-TF-Key':$env.TICKETFLOW_KEY_ID,'X-TF-Time':timestamp,'X-TF-Nonce':nonce,'X-TF-Signature':signature}}};"
+      }
+    },
+    {
+      "id": "Claim",
+      "name": "Claim",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1440,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$json.url}}",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "={{JSON.stringify($json.headers)}}",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{$json.body}}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "retryOnFail": false
+    },
+    {
+      "id": "Hasjobs",
+      "name": "Has jobs",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1680,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "jobs",
+              "leftValue": "={{!$json.skip}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "Sendallowed",
+      "name": "Send allowed",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1920,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "send",
+              "leftValue": "={{$json.send}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "Telegram",
+      "name": "Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2160,
+        0
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{$json.chat_id}}",
+        "text": "={{$json.text}}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "retryOnFail": false,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "Signcomplete",
+      "name": "Sign complete",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2400,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const crypto=require('crypto'); const path='/api/v1/automation/integration/complete'; const body=JSON.stringify({job_id:$('Claim').item.json.job_id,result:$json.error?'ambiguous':'succeeded'}); const timestamp=String(Math.floor(Date.now()/1000)); const nonce=crypto.randomUUID(); const key=$env.TICKETFLOW_SECRET; if(!key||key.length<32)throw new Error('authentication_failure');const signature=crypto.createHmac('sha256',key).update('POST\\n'.replace('\\n','\\n')+path+'\\n'+timestamp+'\\n'+nonce+'\\n'+crypto.createHash('sha256').update(body).digest('hex')).digest('hex');return {json:{url:$env.TICKETFLOW_API+path,body,headers:{'X-TF-Key':$env.TICKETFLOW_KEY_ID,'X-TF-Time':timestamp,'X-TF-Nonce':nonce,'X-TF-Signature':signature}}};"
+      }
+    },
+    {
+      "id": "Complete",
+      "name": "Complete",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2640,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$json.url}}",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "={{JSON.stringify($json.headers)}}",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{$json.body}}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "retryOnFail": false
+    },
+    {
+      "id": "Signlog",
+      "name": "Sign log",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2880,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const crypto=require('crypto'); const path='/api/v1/automation/integration/log'; const body=JSON.stringify({event_id:$('Claim').item.json.event_id,workflow:'sla',execution_id:String($execution.id),status:$json.result}); const timestamp=String(Math.floor(Date.now()/1000)); const nonce=crypto.randomUUID(); const key=$env.TICKETFLOW_SECRET; if(!key||key.length<32)throw new Error('authentication_failure');const signature=crypto.createHmac('sha256',key).update('POST\\n'.replace('\\n','\\n')+path+'\\n'+timestamp+'\\n'+nonce+'\\n'+crypto.createHash('sha256').update(body).digest('hex')).digest('hex');return {json:{url:$env.TICKETFLOW_API+path,body,headers:{'X-TF-Key':$env.TICKETFLOW_KEY_ID,'X-TF-Time':timestamp,'X-TF-Nonce':nonce,'X-TF-Signature':signature}}};"
+      }
+    },
+    {
+      "id": "Recordoutcome",
+      "name": "Record outcome",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3120,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$json.url}}",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "={{JSON.stringify($json.headers)}}",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{$json.body}}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "retryOnFail": false
+    },
+    {
+      "id": "Respond",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        3360,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"accepted\":true}",
+        "options": {}
+      }
+    },
+    {
+      "id": "Gather",
+      "name": "Gather",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        3360,
+        0
+      ],
+      "parameters": {
+        "mode": "append",
+        "numberInputs": 3
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate": {
+      "main": [
+        [
+          {
+            "node": "Sign prepare",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign prepare": {
+      "main": [
+        [
+          {
+            "node": "Prepare",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare": {
+      "main": [
+        [
+          {
+            "node": "Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Jobs": {
+      "main": [
+        [
+          {
+            "node": "Has jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has jobs": {
+      "main": [
+        [
+          {
+            "node": "Sign claim",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Gather",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Sign claim": {
+      "main": [
+        [
+          {
+            "node": "Claim",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim": {
+      "main": [
+        [
+          {
+            "node": "Send allowed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send allowed": {
+      "main": [
+        [
+          {
+            "node": "Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Gather",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Telegram": {
+      "main": [
+        [
+          {
+            "node": "Sign complete",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign complete": {
+      "main": [
+        [
+          {
+            "node": "Complete",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Complete": {
+      "main": [
+        [
+          {
+            "node": "Sign log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign log": {
+      "main": [
+        [
+          {
+            "node": "Record outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record outcome": {
+      "main": [
+        [
+          {
+            "node": "Gather",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gather": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Manila",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "errorWorkflow": "TFAutoErrors90001"
+  },
+  "pinData": {},
+  "tags": []
+}

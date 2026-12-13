@@ -1,0 +1,422 @@
+{
+  "id": "TFAiPhase10Node8",
+  "name": "TicketFlow AI — suggested reply",
+  "active": false,
+  "nodes": [
+    {
+      "id": "Webhook",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "ticketflow-ai-reply",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ticketflow-ai-reply",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "Validate",
+      "name": "Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const crypto=require('crypto');const event=$json.body;const h=$json.headers;const ts=h['x-tf-time'];const nonce=h['x-tf-nonce'];const id=h['x-tf-key'];const key=id===$env.TICKETFLOW_KEY_ID?$env.TICKETFLOW_SECRET:(id===$env.TICKETFLOW_PREVIOUS_KEY_ID?$env.TICKETFLOW_PREVIOUS_SECRET:'');if(!key||key.length<32||!/^\\d+$/.test(ts)||Math.abs(Date.now()/1000-Number(ts))>300||!/^[a-zA-Z0-9-]{16,64}$/.test(nonce||''))throw new Error('authentication_failure');const body=JSON.stringify(event);const expected=crypto.createHmac('sha256',key).update('POST\\n/webhook/ticketflow-ai-reply\\n'+ts+'\\n'+nonce+'\\n'+crypto.createHash('sha256').update(body).digest('hex')).digest('hex');const received=h['x-tf-signature'];if(!/^[a-f0-9]{64}$/.test(received||'')||!crypto.timingSafeEqual(Buffer.from(expected),Buffer.from(received)))throw new Error('authentication_failure');if(event.operation!=='reply'||typeof event.request_id!=='string')throw new Error('invalid_event');return {json:{request_id:event.request_id}};"
+      }
+    },
+    {
+      "id": "Sign claim",
+      "name": "Sign claim",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const crypto=require('crypto'); const path='/api/v1/ai/integration/claim'; const body=JSON.stringify({request_id:$json.request_id}); const timestamp=String(Math.floor(Date.now()/1000)); const nonce=crypto.randomUUID(); const key=$env.TICKETFLOW_SECRET; if(!key||key.length<32)throw new Error('authentication_failure');const signature=crypto.createHmac('sha256',key).update('POST\\n'.replace('\\n','\\n')+path+'\\n'+timestamp+'\\n'+nonce+'\\n'+crypto.createHash('sha256').update(body).digest('hex')).digest('hex');return {json:{url:$env.TICKETFLOW_API+path,body,headers:{'X-TF-Key':$env.TICKETFLOW_KEY_ID,'X-TF-Time':timestamp,'X-TF-Nonce':nonce,'X-TF-Signature':signature}}};"
+      }
+    },
+    {
+      "id": "Claim",
+      "name": "Claim",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$json.url}}",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "={{JSON.stringify($json.headers)}}",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{$json.body}}",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "retryOnFail": false
+    },
+    {
+      "id": "Respond",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"accepted\":true}",
+        "options": {}
+      }
+    },
+    {
+      "id": "Run",
+      "name": "Run",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "Run",
+              "leftValue": "={{$json.run}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "Local",
+      "name": "Local",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1320,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "Local",
+              "leftValue": "={{$json.provider === 'ollama'}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "Ollama",
+      "name": "Ollama",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        0
+      ],
+      "retryOnFail": false,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "={{$json.url}}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{JSON.stringify($json.body)}}",
+        "options": {
+          "timeout": "={{$json.timeout_ms}}",
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "Cloud",
+      "name": "Cloud",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        220
+      ],
+      "retryOnFail": false,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "method": "POST",
+        "url": "={{$json.url}}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{JSON.stringify($json.body)}}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{'Bearer ' + $env.TICKETFLOW_CLOUD_API_KEY}}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": "={{$json.timeout_ms}}",
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "Normalize",
+      "name": "Normalize",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const claim=$('Claim').item.json;const r=$json;let output=null,failure=null;try{if(r.error)throw Error();const raw=claim.provider==='ollama'?r.message?.content:r.choices?.[0]?.message?.content;if(typeof raw!=='string'||raw.length>20000)throw Error();output=JSON.parse(raw);}catch{failure=r.error?'provider_unavailable':'invalid_output';}return {json:{request_id:claim.request_id,output,failure,input_tokens:r.prompt_eval_count??r.usage?.prompt_tokens??null,output_tokens:r.eval_count??r.usage?.completion_tokens??null,execution_id:String($execution.id)}};"
+      }
+    },
+    {
+      "id": "Sign result",
+      "name": "Sign result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const crypto=require('crypto'); const path='/api/v1/ai/integration/complete'; const body=JSON.stringify($json); const timestamp=String(Math.floor(Date.now()/1000)); const nonce=crypto.randomUUID(); const key=$env.TICKETFLOW_SECRET; if(!key||key.length<32)throw new Error('authentication_failure');const signature=crypto.createHmac('sha256',key).update('POST\\n'.replace('\\n','\\n')+path+'\\n'+timestamp+'\\n'+nonce+'\\n'+crypto.createHash('sha256').update(body).digest('hex')).digest('hex');return {json:{url:$env.TICKETFLOW_API+path,body,headers:{'X-TF-Key':$env.TICKETFLOW_KEY_ID,'X-TF-Time':timestamp,'X-TF-Nonce':nonce,'X-TF-Signature':signature}}};"
+      }
+    },
+    {
+      "id": "Complete",
+      "name": "Complete",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$json.url}}",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "={{JSON.stringify($json.headers)}}",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{$json.body}}",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "retryOnFail": false
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate": {
+      "main": [
+        [
+          {
+            "node": "Sign claim",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign claim": {
+      "main": [
+        [
+          {
+            "node": "Claim",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond": {
+      "main": [
+        [
+          {
+            "node": "Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run": {
+      "main": [
+        [
+          {
+            "node": "Local",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Local": {
+      "main": [
+        [
+          {
+            "node": "Ollama",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Cloud",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama": {
+      "main": [
+        [
+          {
+            "node": "Normalize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cloud": {
+      "main": [
+        [
+          {
+            "node": "Normalize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize": {
+      "main": [
+        [
+          {
+            "node": "Sign result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign result": {
+      "main": [
+        [
+          {
+            "node": "Complete",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Manila",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "errorWorkflow": "TFAutoErrors90001"
+  },
+  "pinData": {},
+  "tags": []
+}

@@ -1,0 +1,201 @@
+{
+  "id": "TFTelegramTest11",
+  "name": "TicketFlow — Confirmed Telegram connection test",
+  "active": false,
+  "nodes": [
+    {
+      "id": "WebhookTest",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ticketflow-telegram-test",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "ticketflow-critical"
+    },
+    {
+      "id": "Validate",
+      "name": "Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const crypto=require('crypto');const event=$json.body,h=$json.headers,ts=h['x-tf-time'],nonce=h['x-tf-nonce'],id=h['x-tf-key'];const key=id===$env.TICKETFLOW_KEY_ID?$env.TICKETFLOW_SECRET:id===$env.TICKETFLOW_PREVIOUS_KEY_ID?$env.TICKETFLOW_PREVIOUS_SECRET:'';if(!key||key.length<32||!/^\\d+$/.test(ts)||Math.abs(Date.now()/1000-Number(ts))>300||!/^[a-zA-Z0-9-]{16,64}$/.test(nonce||''))throw new Error('authentication_failure');const expected=crypto.createHmac('sha256',key).update(['POST','/webhook/ticketflow-telegram-test',ts,nonce,crypto.createHash('sha256').update(JSON.stringify(event)).digest('hex')].join('\\n')).digest('hex'),received=h['x-tf-signature'];if(!/^[a-f0-9]{64}$/.test(received||'')||!crypto.timingSafeEqual(Buffer.from(expected),Buffer.from(received)))throw new Error('authentication_failure');if(typeof event.test_id!=='string')throw new Error('invalid_test');return {json:{test_id:event.test_id}};"
+      }
+    },
+    {
+      "id": "Signclaim",
+      "name": "Sign Test Claim",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const crypto=require('crypto');const path='/api/v1/automation/integration/test-claim';const body=JSON.stringify({test_id:$json.test_id});const ts=String(Math.floor(Date.now()/1000)),nonce=crypto.randomUUID();const signature=crypto.createHmac('sha256',$env.TICKETFLOW_SECRET).update(['POST',path,ts,nonce,crypto.createHash('sha256').update(body).digest('hex')].join('\\n')).digest('hex');return {json:{url:$env.TICKETFLOW_API+path,body,headers:{'X-TF-Key':$env.TICKETFLOW_KEY_ID,'X-TF-Time':ts,'X-TF-Nonce':nonce,'X-TF-Signature':signature}}};"
+      }
+    },
+    {
+      "id": "Claim",
+      "name": "Claim Test",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$json.url}}",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "={{JSON.stringify($json.headers)}}",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{$json.body}}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "retryOnFail": false
+    },
+    {
+      "id": "Telegram",
+      "name": "Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{$json.chat_id}}",
+        "text": "={{$json.text}}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "retryOnFail": false,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "TestResult",
+      "name": "Test Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return {json:{test_id:$('Claim Test').item.json.test_id,delivered:!$json.error&&Boolean($json.message_id||$json.result?.message_id)}};"
+      }
+    },
+    {
+      "id": "TestRespond",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{$json}}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate": {
+      "main": [
+        [
+          {
+            "node": "Sign Test Claim",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign Test Claim": {
+      "main": [
+        [
+          {
+            "node": "Claim Test",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim Test": {
+      "main": [
+        [
+          {
+            "node": "Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram": {
+      "main": [
+        [
+          {
+            "node": "Test Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Test Result": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "TFAutoErrors90001",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none"
+  }
+}
